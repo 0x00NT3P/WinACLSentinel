@@ -8,6 +8,8 @@ from rich.tree import Tree
 from rich import print as rprint
 from colorama import init, Fore, Style
 
+from banner import print_banner
+
 init(autoreset=True)
 
 def get_current_user_sid():
@@ -159,5 +161,9 @@ def check(ctx, csv):
                     rprint(tree)
                     print()
 
+
+
+
 if __name__ == '__main__':
+    print_banner()
     check()
