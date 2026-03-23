@@ -80,34 +80,35 @@ def is_vulnerable_path(path, privileged_sids_strings, current_user_sid, current_
         vulnerable_users = set()
         if os.path.exists(path):
             vulnerable_users, acl_by_dir = get_acl(path, privileged_sids_strings, current_user_sid, current_user_name)
+
+        tree.label = f"[bold magenta]\n[AVISO] [white]El archivo no existe: [red]{path.strip()}" if not os.path.exists(path) else f"[bold magenta]\n{path.strip()}"
+        #if not os.path.exists(path):
+            #tree.label = f"[bold magenta]\n[AVISO] [white]El archivo no existe: [red]{path.strip()}"
+
+        current_path = os.path.dirname(path)
+        if os.path.exists(current_path):
+            while True:
+                current_path_acl, acl_by_dir = get_acl(current_path, privileged_sids_strings, current_user_sid, current_user_name)
+
+                if current_path_acl or acl_by_dir:
+                    tipo = "ESCRITURA y CREACIÓN" if (current_path_acl and acl_by_dir) else ("ESCRITURA" if current_path_acl else "CREACIÓN")
+                    usuarios = current_path_acl or acl_by_dir
+                    #print(f"[!] {tipo} detectado en: {current_path} para: {usuarios}")
+                    tree.add(f"[yellow] {tipo} [white] detectado en:[red] {current_path} [white]para: [green]{usuarios}")
+
+                parent_dir = os.path.dirname(current_path)
+
+                if parent_dir == current_path or is_drive_letter(parent_dir):
+                    break
+                current_path = parent_dir
+
         else:
-            #print(f"[AVISO] El archivo no existe: {path}")
-            tree.label = f"[bold magenta]\n[AVISO] [white]El archivo no existe: [red]{path.strip()}"
-            #current_tree = tree.add(path)
-            current_path = os.path.dirname(path)
-            if os.path.exists(current_path):
-                while True:
-                    current_path_acl, acl_by_dir = get_acl(current_path, privileged_sids_strings, current_user_sid, current_user_name)
+            print(f"\n[ERROR] La carpeta no existe: {current_path}")
 
-                    if current_path_acl or acl_by_dir:
-                        tipo = "ESCRITURA y CREACIÓN" if (current_path_acl and acl_by_dir) else ("ESCRITURA" if current_path_acl else "CREACIÓN")
-                        usuarios = current_path_acl or acl_by_dir
-                        #print(f"[!] {tipo} detectado en: {current_path} para: {usuarios}")
-                        tree.add(f"[yellow] {tipo} [white] detectado en:[red] {current_path} [white]para: [green]{usuarios}")
-
-                    parent_dir = os.path.dirname(current_path)
-
-                    if parent_dir == current_path or is_drive_letter(parent_dir):
-                        break
-                    current_path = parent_dir
-
-            else:
-                print(f"\n[ERROR] La carpeta no existe: {current_path}")
-
-        rprint(tree)
-        return list(vulnerable_users) if vulnerable_users else False
+        return vulnerable_users, tree
+        #return (vulnerable_users, tree) if vulnerable_users else (None, None)
     except Exception:
-        return False
+        return None, None
 
 paths_vistos = set()
 
@@ -149,9 +150,14 @@ def check(ctx, csv):
             if path and path not in paths_vistos and eventClass == "File System":
                 paths_vistos.add(path)
 
-                users_valid = is_vulnerable_path(path, privileged_sids, current_user_sid, current_user_name)
+                users_valid, tree = is_vulnerable_path(path, privileged_sids, current_user_sid, current_user_name)
                 if users_valid:
                     #print(operation, path, users_valid)
-                    print(f"{Fore.YELLOW}ESCRITURA {Fore.WHITE}detectado en {Fore.RED}{path.strip()} {Fore.WHITE}para: {Fore.GREEN}{users_valid}{Style.RESET_ALL}",end="")
+                    print(f"{Fore.YELLOW}ESCRITURA {Fore.WHITE}detectado en {Fore.RED}{path.strip()} {Fore.WHITE}para: {Fore.GREEN}{users_valid}{Style.RESET_ALL}")
+
+                if tree and tree.children:
+                    rprint(tree)
+                    print()
+
 if __name__ == '__main__':
     check()
