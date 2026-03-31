@@ -25,18 +25,24 @@ def get_file_owner(filename):
         filename,
         win32security.OWNER_SECURITY_INFORMATION
     )
-
     owner_sid = security_descriptor.GetSecurityDescriptorOwner()
-
     return owner_sid
 
 def get_name_by_sid(sid):
     name, domain, sid_type = win32security.LookupAccountSid(None, sid)
     return f"{domain}\\{name}"
 
+def is_drive_letter(path):
+    drive, rest = os.path.splitdrive(path.rstrip('\\/'))
+    return bool(drive) and not bool(rest)
+
 def get_acl(path, privileged_sids_strings, current_user_sid, current_user_name):
     acl_by_users = set()
     acl_by_dir = set()
+
+    if current_user_sid == get_file_owner(path):
+        acl_by_users.add(f"Owner: {current_user_name}")
+        return acl_by_users, acl_by_dir if acl_by_users else False
 
     write_mask = con.FILE_WRITE_DATA | con.FILE_APPEND_DATA | con.GENERIC_WRITE
     create_folder_mask = con.FILE_APPEND_DATA
@@ -45,23 +51,17 @@ def get_acl(path, privileged_sids_strings, current_user_sid, current_user_name):
     dacl = sd.GetSecurityDescriptorDacl()
     if not dacl: return False
 
-    if current_user_sid == get_file_owner(path):
-        acl_by_users.add(f"Owner: {current_user_name}")
-        return acl_by_users, acl_by_dir if acl_by_users else False
-
     for i in range(dacl.GetAceCount()):
         ace = dacl.GetAce(i)
         header, mask, sid = ace[0], ace[1], ace[2]
-        account = get_name_by_sid(sid)
 
-        # 1. Solo nos importan los "ALLOW"
         if header[0] != con.ACCESS_ALLOWED_ACE_TYPE:
             continue
-
         sid_str = win32security.ConvertSidToStringSid(sid)
 
         if sid_str in privileged_sids_strings:
             continue
+        account = get_name_by_sid(sid)
 
         if (mask & write_mask) or (mask == con.FILE_ALL_ACCESS):
             acl_by_users.add(account)
@@ -69,24 +69,15 @@ def get_acl(path, privileged_sids_strings, current_user_sid, current_user_name):
         if os.path.isdir(path):
             if mask & create_folder_mask:
                 acl_by_dir.add(account)
-
     return  acl_by_users, acl_by_dir
 
-def is_drive_letter(path):
-    drive, rest = os.path.splitdrive(path.rstrip('\\/'))
-    return bool(drive) and not bool(rest)
-
 def is_vulnerable_path(path, privileged_sids_strings, current_user_sid, current_user_name):
+    tree = Tree("", guide_style="bold magenta")
+    vulnerable_users = set()
     try:
-        tree = Tree("",guide_style="bold magenta")
-        vulnerable_users = set()
         if os.path.exists(path):
             vulnerable_users, acl_by_dir = get_acl(path, privileged_sids_strings, current_user_sid, current_user_name)
-
         tree.label = f"[bold magenta]\n[AVISO] [white]El archivo no existe: [red]{path.strip()}" if not os.path.exists(path) else f"[bold magenta]\n{path.strip()}"
-        #if not os.path.exists(path):
-            #tree.label = f"[bold magenta]\n[AVISO] [white]El archivo no existe: [red]{path.strip()}"
-
         current_path = os.path.dirname(path)
         if os.path.exists(current_path):
             while True:
@@ -95,7 +86,6 @@ def is_vulnerable_path(path, privileged_sids_strings, current_user_sid, current_
                 if current_path_acl or acl_by_dir:
                     tipo = "ESCRITURA y CREACIÓN" if (current_path_acl and acl_by_dir) else ("ESCRITURA" if current_path_acl else "CREACIÓN")
                     usuarios = current_path_acl or acl_by_dir
-                    #print(f"[!] {tipo} detectado en: {current_path} para: {usuarios}")
                     tree.add(f"[yellow] {tipo} [white] detectado en:[red] {current_path} [white]para: [green]{usuarios}")
 
                 parent_dir = os.path.dirname(current_path)
@@ -103,14 +93,13 @@ def is_vulnerable_path(path, privileged_sids_strings, current_user_sid, current_
                 if parent_dir == current_path or is_drive_letter(parent_dir):
                     break
                 current_path = parent_dir
-
         else:
             print(f"\n[ERROR] La carpeta no existe: {current_path}")
 
         return vulnerable_users, tree
-        #return (vulnerable_users, tree) if vulnerable_users else (None, None)
     except Exception:
-        return None, None
+        return vulnerable_users, tree
+
 
 paths_vistos = set()
 
@@ -136,12 +125,11 @@ def check():
 @click.option('--csv', required=True, help="csv file path")
 @click.pass_context
 def check(ctx, csv):
-    with open(csv, mode='r', newline='', encoding='utf-8') as file: #
-        csv_reader = csv_read.DictReader(file)
+    with open(csv, mode='r', newline='', encoding='utf-8') as file:
         current_user_sid,domain, current_user_name = get_current_user_sid()
+        csv_reader = csv_read.DictReader(file)
         for row in csv_reader:
             path = row['Path']
-            operation = row['Operation']
             eventClass = row['Event Class']
 
             filename = os.path.basename(path)
@@ -154,15 +142,11 @@ def check(ctx, csv):
 
                 users_valid, tree = is_vulnerable_path(path, privileged_sids, current_user_sid, current_user_name)
                 if users_valid:
-                    #print(operation, path, users_valid)
                     print(f"{Fore.YELLOW}ESCRITURA {Fore.WHITE}detectado en {Fore.RED}{path.strip()} {Fore.WHITE}para: {Fore.GREEN}{users_valid}{Style.RESET_ALL}")
 
                 if tree and tree.children:
                     rprint(tree)
                     print()
-
-
-
 
 if __name__ == '__main__':
     print_banner()
